@@ -285,6 +285,29 @@ def _ctx_max_split(model: str, ngl: int, free_vram: int, free_ram: int) -> dict:
     return out
 
 
+ADVISORY_MIN_AGENT_CTX = 50000
+
+
+def ctx_note(model: str, ctx: int, gpu_layers: int) -> str:
+    """Explicit context-window note for launch/status; warns when under the
+    agent-work advisory (prompts with tool output + file dumps exceed it fast)."""
+    if ctx >= ADVISORY_MIN_AGENT_CTX:
+        return f"ctx={ctx} — sufficient for agent workloads (>= {ADVISORY_MIN_AGENT_CTX:,})"
+    mem = ram_info()
+    devs = vram_devices()
+    free_vram = max((d["free_bytes"] for d in devs), default=0) if devs else 0
+    free_ram = mem["free_bytes"] if mem else 0
+    fit = _ctx_max_split(model, gpu_layers, free_vram, free_ram)
+    cap = None
+    if fit:
+        realistic = [v for k, v in fit.items() if k in ("f16", "q8_0")]
+        cap = max(realistic) if realistic else max(fit.values())
+    hint = f" This hardware currently fits up to ~{cap:,} tokens at gpu_layers={gpu_layers}." if cap else ""
+    return (f"ctx={ctx} — below the {ADVISORY_MIN_AGENT_CTX:,}-token advisory for agent work; "
+            f"once tool output and file dumps pile up, prompts will exceed it and model calls start failing."
+            f"{hint}")
+
+
 def _interp_speeds(model: str, ngl: int) -> tuple[dict, bool]:
     """Speeds for an arbitrary ngl: exact at measured points, linear between them,
     clamped past the last measured point. Returns (speeds, interpolated)."""
@@ -362,6 +385,7 @@ class Instance:
             "port": self.port,
             "gpu_layers": self.gpu_layers,
             "ctx": self.ctx,
+            "ctx_note": ctx_note(self.model, self.ctx, self.gpu_layers),
             "threads": self.threads,
             "cache_type_k": self.ctk,
             "cache_type_v": self.ctv,
@@ -690,6 +714,8 @@ def _launch_response(inst: Instance, already: bool = False):
         "port": inst.port,
         "ip": ip,
         "secret": inst.secret,
+        "ctx": inst.ctx,
+        "ctx_note": ctx_note(inst.model, inst.ctx, inst.gpu_layers),
         "api_base": f"http://{ip}:{API_PORT}/v1",
         "openai_usage": {
             "base_url": f"http://{ip}:{API_PORT}/v1",
@@ -763,13 +789,26 @@ async def proxy(path: str, request: Request, authorization: Optional[str] = Head
     stream = stream or request.query_params.get("stream") in ("true", "1")
     stream = stream or "text/event-stream" in request.headers.get("accept", "")
 
-    async def gen():
-        async with _client.stream(request.method, url, content=raw, headers=headers, params=dict(request.query_params)) as resp:
-            async for chunk in resp.aiter_raw():
-                yield chunk
-
     if stream:
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        sresp = await _client.send(
+            _client.build_request(request.method, url, content=raw, headers=headers,
+                                  params=dict(request.query_params)),
+            stream=True)
+        if sresp.status_code >= 400:
+            data = await sresp.aread()
+            await sresp.aclose()
+            media = sresp.headers.get("content-type") or "application/json"
+            return Response(content=data, status_code=sresp.status_code, media_type=media)
+
+        async def gen(sresp=sresp):
+            try:
+                async for chunk in sresp.aiter_raw():
+                    yield chunk
+            finally:
+                await sresp.aclose()
+
+        return StreamingResponse(gen(), status_code=sresp.status_code,
+                                 media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     resp = await _client.request(request.method, url, content=raw, headers=headers, params=dict(request.query_params))
     return Response(content=resp.content, status_code=resp.status_code,
