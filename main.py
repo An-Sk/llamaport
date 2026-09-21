@@ -287,6 +287,9 @@ def _ctx_max_split(model: str, ngl: int, free_vram: int, free_ram: int) -> dict:
 
 ADVISORY_MIN_AGENT_CTX = 50000
 
+STREAMING_NOTE = ("per-request — no launch flag needed; pass 'stream': true in the request body "
+                  "(manager also honors ?stream=true and Accept: text/event-stream)")
+
 
 def ctx_note(model: str, ctx: int, gpu_layers: int) -> str:
     """Explicit context-window note for launch/status; warns when under the
@@ -386,6 +389,7 @@ class Instance:
             "gpu_layers": self.gpu_layers,
             "ctx": self.ctx,
             "ctx_note": ctx_note(self.model, self.ctx, self.gpu_layers),
+            "streaming": STREAMING_NOTE,
             "threads": self.threads,
             "cache_type_k": self.ctk,
             "cache_type_v": self.ctv,
@@ -716,6 +720,7 @@ def _launch_response(inst: Instance, already: bool = False):
         "secret": inst.secret,
         "ctx": inst.ctx,
         "ctx_note": ctx_note(inst.model, inst.ctx, inst.gpu_layers),
+        "streaming": STREAMING_NOTE,
         "api_base": f"http://{ip}:{API_PORT}/v1",
         "openai_usage": {
             "base_url": f"http://{ip}:{API_PORT}/v1",
