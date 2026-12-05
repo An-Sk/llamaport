@@ -17,8 +17,10 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-API_HOST = "0.0.0.0"
-API_PORT = 8050
+API_HOST = os.getenv("MODEL_MANAGER_HOST", "0.0.0.0")
+# 8181 is outside the Windows Hyper-V/WinNAT excluded ranges on this machine.
+# Override with MODEL_MANAGER_PORT if that ever changes.
+API_PORT = int(os.getenv("MODEL_MANAGER_PORT", "8181"))
 IDLE_TIMEOUT_MINUTES = 60
 LOW_PORT = 8100
 HIGH_PORT = 8900
@@ -418,10 +420,19 @@ def get_lan_ip():
 
 
 def free_port():
+    # Exclude the manager's own API port and any port already used by an instance.
+    # Binding 127.0.0.1 is not enough on Windows: it succeeds even when another
+    # socket is bound to 0.0.0.0, which produces two listeners on one port and
+    # makes the health check hit the manager instead of llama-server.
+    busy = {API_PORT} | {inst.port for inst in RUNNING.values()}
     for port in range(LOW_PORT, HIGH_PORT + 1):
+        if port in busy:
+            continue
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             try:
-                s.bind(("127.0.0.1", port))
+                s.bind(("0.0.0.0", port))
                 return port
             except OSError:
                 continue
@@ -457,12 +468,20 @@ def build_cmd(name, port, gpu_layers, ctx, threads, ctk=None, ctv=None):
 async def wait_healthy(port, timeout=1800):
     url = f"http://127.0.0.1:{port}/health"
     start = time.time()
+    not_llama = 0
     async with httpx.AsyncClient(timeout=3) as c:
         while time.time() - start < timeout:
             try:
                 r = await c.get(url)
                 if r.status_code == 200 and r.json().get("status") == "ok":
                     return True
+                if r.status_code == 404:
+                    not_llama += 1
+                    if not_llama >= 3:
+                        logger.error(
+                            "port %s answered /health with 404: something else "
+                            "(probably the manager itself) is bound to that port", port)
+                        return False
             except Exception:
                 pass
             await asyncio.sleep(2)
@@ -470,7 +489,7 @@ async def wait_healthy(port, timeout=1800):
 
 
 async def stop_instance(inst: Instance):
-    if inst.status != "running":
+    if inst.status in ("stopped", "stopping"):
         return
     inst.status = "stopping"
     logger.info("stopping model %s (pid %s)", inst.model, inst.proc.pid)
@@ -706,6 +725,11 @@ async def launch(req: LaunchRequest):
         logger.info("model %s ready on 127.0.0.1:%s, secret=%s", req.model, port, secret)
     else:
         inst.status = "failed-to-start"
+        logger.error("model %s failed to become healthy on port %s; terminating it", req.model, port)
+        try:
+            inst.proc.terminate()
+        except Exception:
+            pass
     return _launch_response(inst)
 
 
@@ -822,5 +846,18 @@ async def proxy(path: str, request: Request, authorization: Optional[str] = Head
 
 if __name__ == "__main__":
     import uvicorn
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as _s:
+        try:
+            _s.bind((API_HOST, API_PORT))
+        except OSError as e:
+            raise SystemExit(
+                f"cannot bind {API_HOST}:{API_PORT}: {e}\n"
+                "On Windows this is usually a reserved/excluded port range "
+                "(Hyper-V, WSL, Docker). Check it with:\n"
+                "  netsh interface ipv4 show excludedportrange protocol=tcp\n"
+                "Then pick a free port, e.g.:\n"
+                "  set MODEL_MANAGER_PORT=9000 && python main.py"
+            )
 
     uvicorn.run(app, host=API_HOST, port=API_PORT, log_level="info")

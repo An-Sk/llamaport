@@ -64,7 +64,7 @@ Practically, the flow looks like this:
 
 ```bash
 # launch a model (returns port, LAN IP, and secret)
-curl -X POST http://127.0.0.1:8050/launch \
+curl -X POST http://127.0.0.1:8181/launch \
   -H "Content-Type: application/json" \
   -d '{"model":"ornith","gpu_layers":0}'
 ```
@@ -73,7 +73,7 @@ curl -X POST http://127.0.0.1:8050/launch \
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="http://10.8.1.4:8050/v1",   # whatever the server told you
+    base_url="http://10.8.1.4:8181/v1",   # whatever the server told you
     api_key="<secret>",                    # from the /launch response
 )
 resp = client.chat.completions.create(
@@ -116,8 +116,23 @@ pip install fastapi uvicorn httpx pydantic
 3. Run it:
 
 ```bash
-uvicorn main:app --host 0.0.0.0 --port 8050
+python main.py
+# or pick a port explicitly:
+MODEL_MANAGER_PORT=9000 python main.py
 ```
+
+The default port is **8181**. On Windows, Hyper-V/WSL/Docker reserve chunks of the
+TCP port space, and binding inside one of those chunks fails with
+`WinError 10013` even when nothing is listening there. Check the reserved ranges
+with `netsh interface ipv4 show excludedportrange protocol=tcp` and choose a
+port outside them. You can also run it with uvicorn directly:
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port 8181
+```
+
+(But then `GET /` will still report the port from `API_PORT`/`MODEL_MANAGER_PORT`,
+so prefer setting `MODEL_MANAGER_PORT`.)
 
 ## Notes
 
