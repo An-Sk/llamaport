@@ -581,11 +581,13 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     # every subcommand also accepts --server / --timeout, so they may be placed
-    # before OR after the subcommand name
+    # before OR after the subcommand name. SUPPRESS defaults are essential:
+    # a plain default=None here would overwrite a value given before the
+    # subcommand when the subparser namespace is populated.
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--server", default=None,
+    common.add_argument("--server", default=argparse.SUPPRESS,
                         help=f"Model manager base URL (env MODEL_SERVER_URL, else {DEFAULT_SERVER})")
-    common.add_argument("--timeout", type=int, default=None,
+    common.add_argument("--timeout", type=int, default=argparse.SUPPRESS,
                         help="HTTP timeout seconds")
 
     # status
