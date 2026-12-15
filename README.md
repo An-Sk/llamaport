@@ -92,6 +92,33 @@ resp = client.chat.completions.create(
 | `POST /stop`           | yes  | `{"model": "ornith", "secret": "<secret>"}`. |
 | `GET\|POST /v1/{path}` | yes  | OpenAI-compatible proxy. Pass the model via `?model=` query param or JSON body. Streaming supported. |
 
+## CLI (`model_server_cli.py`)
+
+`model_server_cli.py` (next to `main.py`) controls a running manager over HTTP —
+from any machine that can reach it. It needs only `requests` (see
+`requirements.txt`); the FastAPI/uvicorn stack is only for the server machine.
+
+```bash
+python model_server_cli.py status
+python model_server_cli.py launch --model ornith --gpu-layers 33
+python model_server_cli.py resources
+python model_server_cli.py estimate --model ornith
+python model_server_cli.py endpoint --env
+python model_server_cli.py chat --model ornith --message "hello" --max-tokens 2048
+python model_server_cli.py stop --model ornith
+```
+
+Commands: `status` (running + available models), `launch`/`stop`, `resources`
+(live RAM/VRAM + max context per KV dtype), `estimate` (speed presets and the
+server's recommended GPU offload), `endpoint` (print base URL + secret for an
+OpenAI client), `chat` (smoke-test the `/v1` proxy).
+
+Point it at a different server with `--server http://<host>:<port>` (accepted
+before or after the subcommand). Launch secrets/endpoints are saved to
+`.model_server_state.json` next to the script (gitignored;
+`MODEL_SERVER_STATE_FILE` overrides the path) and re-read by `stop`,
+`endpoint`, and `chat`.
+
 ## Setup
 
 1. Register your models in `MODELS` in `main.py`:

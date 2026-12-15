@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 *.out.log
 *.err.log
+.model_server_state.json
