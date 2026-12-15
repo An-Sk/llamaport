@@ -533,6 +533,27 @@ def cmd_endpoint(args):
         print(f'$env:LLAMAPORT_MODEL = "{model}"')
 
 
+def _chat_content(data):
+    """Text of choices[0].message.content: a plain string, or a list of
+    content parts ({"type": "text", "text": ...}). None when the reply has
+    no text (e.g. only tool calls) or no choices at all."""
+    choices = data.get("choices") or []
+    if not choices:
+        return None
+    content = (choices[0].get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict):
+                parts.append(part.get("text") or "")
+        return "".join(parts) or None
+    return None
+
+
 def cmd_chat(args):
     """Quick OpenAI-compatible smoke test through the model manager /v1 proxy."""
     state = _load_state()
@@ -542,9 +563,12 @@ def cmd_chat(args):
         sys.exit(1)
     info = state.get(model, {})
     secret = args.secret or info.get("secret") or ""
+    if not secret:
+        print(f"ERROR: no secret for model '{model}'. Pass --secret or run launch first.")
+        sys.exit(1)
     base_url = args.endpoint or info.get("endpoint") or f"{_server_url(args)}/v1"
     url = f"{base_url.rstrip('/')}/chat/completions"
-    headers = {"Authorization": f"Bearer {secret}"} if secret else {}
+    headers = {"Authorization": f"Bearer {secret}"}
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": args.message}],
@@ -557,8 +581,13 @@ def cmd_chat(args):
         print(f"HTTP {r.status_code}: {r.text[:1000]}")
         sys.exit(1)
     data = r.json()
-    content = data.get("choices", [{}])[0].get("message", {}).get("content")
+    content = _chat_content(data)
     print("Reply:")
+    if content is None:
+        print("(no text content in response — the model may have returned "
+              "tool calls or an empty message; raw response follows)")
+        print(json.dumps(data)[:1000])
+        sys.exit(1)
     print(content)
 
 
