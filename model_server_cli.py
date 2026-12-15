@@ -219,7 +219,7 @@ def _show_running(running: dict):
             print(f"  ! streaming: {s_note}")
 
 
-def _show_available(available: dict):
+def _show_available(available: dict, field_notes=None):
     if not available:
         print("No available models registered.")
         return
@@ -248,10 +248,10 @@ def _show_available(available: dict):
         if desc:
             line += f"  {desc}"
         print(line)
-    # show field_notes if present
-    fn = next(iter(available.values()), {}).get("field_notes")
-    if fn:
-        print(f"  [field_notes] {fn}")
+    # /models carries field_notes at top level, next to `available`
+    # (main.py list_models) — not inside the per-model dicts.
+    if field_notes:
+        print(f"  [field_notes] {field_notes}")
 
 
 # ---- commands ----------------------------------------------------------------
@@ -261,7 +261,7 @@ def cmd_status(args):
     r.raise_for_status()
     data = r.json()
     _show_running(data.get("running", {}))
-    _show_available(data.get("available", {}))
+    _show_available(data.get("available", {}), data.get("field_notes"))
     if args.json:
         print(json.dumps(data, indent=2))
 
