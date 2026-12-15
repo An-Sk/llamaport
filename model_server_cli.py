@@ -298,16 +298,23 @@ def cmd_launch(args):
         sys.exit(1)
     data = r.json()
     state = _load_state()
-    secret = (args.secret or data.get("secret") or data.get("secret_key") or "").strip()
-    port = data.get("port") or (data.get("data") or {}).get("port")
-    endpoint = args.endpoint or f"{_server_url(args)}/v1"
+    # Canonical values come from the server response (_launch_response in
+    # main.py): its secret, resolved ctx, cache types, and api_base. Flag
+    # values are only fallbacks for fields a server might omit, except an
+    # explicit --endpoint, which always wins for the saved endpoint.
+    secret = (data.get("secret") or args.secret or "").strip()
+    port = data.get("port")
+    endpoint = (args.endpoint or data.get("api_base")
+                or (data.get("openai_usage") or {}).get("base_url")
+                or f"{_server_url(args)}/v1")
     state[args.model] = {
         "model": args.model,
+        "server": _server_url(args),
         "port": port,
         "gpu_layers": args.gpu_layers,
-        "ctk": args.ctk,
-        "ctv": args.ctv,
-        "ctx": args.ctx,
+        "ctk": data.get("cache_type_k", args.ctk),
+        "ctv": data.get("cache_type_v", args.ctv),
+        "ctx": data.get("ctx", args.ctx),
         "secret": secret,
         "endpoint": endpoint,
         "response": data,
@@ -319,8 +326,9 @@ def cmd_launch(args):
     if note:
         print(f"\nWARNING: {note}")
     if port and not args.endpoint:
+        host = data.get("ip") or _server_url(args).split("//")[-1].split(":")[0]
         print(f"\nDirect llama-server endpoint (if reachable): "
-              f"http://{_server_url(args).split('//')[1].split(':')[0]}:{port}/v1")
+              f"http://{host}:{port}/v1")
     if secret:
         print(f"\nSaved secret + endpoint to {STATE_FILE}")
     s_note = data.get("streaming")
@@ -630,7 +638,7 @@ def main():
     p.add_argument("--ctv", default=None, metavar="DTYPE",
                    help=f"KV-cache V dtype ({', '.join(VALID_KV_DTYPES)}; default f16)")
     p.add_argument("--secret", default=None,
-                   help="Secret returned by server (auto-saved otherwise)")
+                   help="Fallback secret, only used if the server response omits one")
     p.add_argument("--endpoint", default=None,
                    help="Override OpenAI base URL saved to state")
 
