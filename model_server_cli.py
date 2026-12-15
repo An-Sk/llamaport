@@ -20,7 +20,7 @@ context / how fast" questions without writing any code:
     GPU samples) — no per-parameter compute is exposed; with ``--model`` the
     server also reports its own recommended GPU offload split,
   - print the OpenAI-compatible endpoint + secret so it can be plugged
-    straight into ``ChatOpenAI`` / the report agent,
+    straight into any OpenAI client,
   - smoke-test the ``/v1`` chat proxy with a single message.
 
 What this file has
@@ -523,13 +523,14 @@ def cmd_endpoint(args):
     print(f"API Key : {secret}")
     print(f"Model   : {model}")
     if args.env:
-        print(f"\n# PowerShell / Windows set-env (for report agent tests):")
-        print(f'$env:LLM_BASE_URL = "{base_url}"')
-        print(f'$env:LLM_API_KEY = "{secret}"')
-        # AGENT_MODEL, not LLM_MODEL: that variable was deleted. There is no
-        # per-backend model variable any more - AGENT_MODEL is backend-agnostic
-        # and falls back to _BACKEND_MODEL_DEFAULTS when unset.
-        print(f'$env:AGENT_MODEL = "{model}"')
+        print("\n# POSIX shell:")
+        print(f'export LLAMAPORT_BASE_URL="{base_url}"')
+        print(f'export LLAMAPORT_API_KEY="{secret}"')
+        print(f'export LLAMAPORT_MODEL="{model}"')
+        print("\n# PowerShell:")
+        print(f'$env:LLAMAPORT_BASE_URL = "{base_url}"')
+        print(f'$env:LLAMAPORT_API_KEY = "{secret}"')
+        print(f'$env:LLAMAPORT_MODEL = "{model}"')
 
 
 def cmd_chat(args):
@@ -584,7 +585,7 @@ def main():
   # Same, for one model (adds the server's recommended offload split)
   python model_server_cli.py estimate --model ornith
 
-  # Show env vars for the report agent
+  # Show env vars (LLAMAPORT_*, POSIX + PowerShell) for an OpenAI client
   python model_server_cli.py endpoint --env
 
   # Smoke-test chat (default --max-tokens 256 — raise for long replies)
@@ -672,7 +673,7 @@ def main():
     p.add_argument("--secret", default=None)
     p.add_argument("--endpoint", default=None, help="Override base URL")
     p.add_argument("--env", action="store_true",
-                   help="Print as env-var settings for report agent")
+                   help="Print as LLAMAPORT_* env vars (POSIX and PowerShell)")
 
     # chat
     p = sub.add_parser("chat",
