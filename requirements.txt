@@ -1,0 +1,8 @@
+# Server machine (main.py)
+fastapi
+uvicorn
+httpx
+pydantic
+
+# Client machine (model_server_cli.py) — only this one is needed there
+requests

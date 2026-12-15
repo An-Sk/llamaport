@@ -160,8 +160,11 @@ MODELS = {
 2. Install the dependencies (Python side is just):
 
 ```bash
-pip install fastapi uvicorn httpx pydantic
+pip install -r requirements.txt
 ```
+
+(Server machine only needs the first section; a client-only machine needs
+just `requests`.)
 
 3. Run it:
 
