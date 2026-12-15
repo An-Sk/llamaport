@@ -114,10 +114,33 @@ server's recommended GPU offload), `endpoint` (print base URL + secret for an
 OpenAI client), `chat` (smoke-test the `/v1` proxy).
 
 Point it at a different server with `--server http://<host>:<port>` (accepted
-before or after the subcommand). Launch secrets/endpoints are saved to
+before or after the subcommand) or by setting `MODEL_SERVER_URL` (see
+Configuration below) — no code edits, no personal IPs baked in. Launch
+secrets/endpoints are saved to
 `.model_server_state.json` next to the script (gitignored;
 `MODEL_SERVER_STATE_FILE` overrides the path) and re-read by `stop`,
 `endpoint`, and `chat`.
+
+## Configuration (`.env`)
+
+Both scripts read one shared `.env` file sitting next to them — copy
+`.env.example` to `.env` and edit. The file is gitignored; real environment
+variables override it, and the CLI `--server`/`--timeout` flags override both.
+No dependency loads it: each script parses simple `KEY=VALUE` lines itself,
+searching `$LLAMAPORT_ENV_FILE`, then `./.env`, then `<script dir>/.env`.
+
+One file, two namespaces, because the pair is usually developed side by side:
+
+| Variable | Used by | Default |
+|---|---|---|
+| `MODEL_MANAGER_HOST` / `MODEL_MANAGER_PORT` | server (`main.py`) | `0.0.0.0` / `8181` |
+| `MODEL_SERVER_URL` | CLI | `http://127.0.0.1:8181` |
+| `MODEL_SERVER_TIMEOUT` | CLI | per-command (see CLI docstring) |
+| `MODEL_SERVER_STATE_FILE` | CLI | `.model_server_state.json` next to the script |
+
+On a client-only machine you only need `model_server_cli.py` plus a `.env`
+with `MODEL_SERVER_URL` pointing at wherever the server runs (Tailscale, LAN,
+localhost — your choice, the pair is addressing-agnostic).
 
 ## Setup
 
@@ -144,7 +167,7 @@ pip install fastapi uvicorn httpx pydantic
 
 ```bash
 python main.py
-# or pick a port explicitly:
+# or pick a port explicitly (flag/env/.env all work — see Configuration):
 MODEL_MANAGER_PORT=9000 python main.py
 ```
 

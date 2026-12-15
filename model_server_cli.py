@@ -52,7 +52,7 @@ Launch secrets are persisted to ``.model_server_state.json`` next to this file
 
 How to use it
 -------------
-Run from the ``dev_tools`` directory (or with the full path):
+Run from the directory containing this script (or with the full path):
 
   python model_server_cli.py status
   python model_server_cli.py launch --model ornith --gpu-layers 33
@@ -64,8 +64,18 @@ Run from the ``dev_tools`` directory (or with the full path):
   python model_server_cli.py chat --model ornith --message "hello" --max-tokens 2048
   python model_server_cli.py stop --model ornith
 
-Default server: http://100.89.7.40:8050 (tailscale).  Override per call with
-``--server http://<host>:<port>`` (before or after the subcommand).
+Server URL resolution: ``--server`` flag > ``MODEL_SERVER_URL`` env var >
+``.env`` file (see below) > built-in default ``http://127.0.0.1:8181``.
+``--server`` may be placed before or after the subcommand.
+
+Configuration (.env): copy ``.env.example`` (next to this script) to ``.env``
+to pin settings without flags. Variables present in the real environment win
+over ``.env``; ``.env`` is never committed. The server (``main.py``) reads the
+same file for its ``MODEL_MANAGER_*`` variables, so one ``.env`` beside both
+scripts configures the pair: on a server machine it sets host/port, on a
+client-only machine the ``MODEL_SERVER_*`` variables are the ones that matter.
+Set ``LLAMAPORT_ENV_FILE`` to load a specific file instead of searching
+``./.env`` then ``<script dir>/.env``.
 
 NOTE (max tokens): ``chat`` replies are capped by ``--max-tokens`` (default
 256) — long answers can look "cut off" mid-sentence.  Raise it (e.g.
@@ -77,7 +87,7 @@ within the model's native limit (server validates, returns 422 otherwise).
 ``--gpu-layers`` must be ≤ the model's layer count from ``status``
 (e.g. ornith max 33).
 
-Server (tailscale): http://100.89.7.40:8050  (FastAPI convenience server)
+Server API (FastAPI convenience server, see ``.env.example`` for addressing it):
   GET  /models                -> status, metadata (quant, native_ctx, KV cost, ...)
   POST /launch                -> start llama-server (ctk/ctv/ctx validated)
   POST /stop                  -> stop llama-server (needs secret)
@@ -99,7 +109,33 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-DEFAULT_SERVER = "http://100.89.7.40:8181"
+def _load_env_file():
+    """Load KEY=VALUE lines from the first .env found ($LLAMAPORT_ENV_FILE,
+    ./.env, <script dir>/.env) into os.environ without overriding real env
+    vars. Missing/malformed files are ignored; no dependency needed."""
+    candidates = []
+    override = os.environ.get("LLAMAPORT_ENV_FILE")
+    if override:
+        candidates.append(Path(override))
+    candidates += [Path.cwd() / ".env", Path(__file__).parent / ".env"]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip("\"'")
+            if key:
+                os.environ.setdefault(key, value)
+        return
+
+
+_load_env_file()
+
+DEFAULT_SERVER = "http://127.0.0.1:8181"
 
 # State file location — configurable via env var, defaults to next to this script.
 # Override with MODEL_SERVER_STATE_FILE=/custom/path/state.json
@@ -111,7 +147,17 @@ VALID_KV_DTYPES = ("f16", "f32", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1", "i8", "
 
 
 def _server_url(args):
-    return (args.server or DEFAULT_SERVER).rstrip("/")
+    return (args.server or os.environ.get("MODEL_SERVER_URL") or DEFAULT_SERVER).rstrip("/")
+
+
+def _timeout(args, default=120):
+    """Flag > $MODEL_SERVER_TIMEOUT (incl. .env) > per-command default."""
+    if getattr(args, "timeout", None):
+        return args.timeout
+    try:
+        return int(os.environ.get("MODEL_SERVER_TIMEOUT", default))
+    except ValueError:
+        return default
 
 
 def _load_state():
@@ -199,7 +245,7 @@ def _show_available(available: dict):
 # ---- commands ----------------------------------------------------------------
 
 def cmd_status(args):
-    r = requests.get(f"{_server_url(args)}/models", timeout=args.timeout)
+    r = requests.get(f"{_server_url(args)}/models", timeout=_timeout(args))
     r.raise_for_status()
     data = r.json()
     _show_running(data.get("running", {}))
@@ -222,7 +268,7 @@ def cmd_launch(args):
         payload["ctk"] = args.ctk
     if args.ctv:
         payload["ctv"] = args.ctv
-    r = requests.post(f"{_server_url(args)}/launch", json=payload, timeout=args.timeout)
+    r = requests.post(f"{_server_url(args)}/launch", json=payload, timeout=_timeout(args))
     if r.status_code != 200:
         try:
             detail = r.json().get("detail", r.text)
@@ -269,7 +315,7 @@ def cmd_stop(args):
         print(f"ERROR: no secret for model '{args.model}'. Pass --secret or run launch again.")
         sys.exit(1)
     payload = {"model": args.model, "secret": secret}
-    r = requests.post(f"{_server_url(args)}/stop", json=payload, timeout=args.timeout)
+    r = requests.post(f"{_server_url(args)}/stop", json=payload, timeout=_timeout(args))
     r.raise_for_status()
     print(f"Stop requested for '{args.model}':")
     print(json.dumps(r.json(), indent=2))
@@ -283,13 +329,13 @@ def _dtype_order(dtypes):
 
 
 def cmd_resources(args):
-    r = requests.get(f"{_server_url(args)}/resources", timeout=args.timeout)
+    r = requests.get(f"{_server_url(args)}/resources", timeout=_timeout(args))
     r.raise_for_status()
     data = r.json()
     # kv_bytes_per_token from /models is KB of KV-cache per token per dtype
     kv_tok = {}
     try:
-        mr = requests.get(f"{_server_url(args)}/models", timeout=args.timeout)
+        mr = requests.get(f"{_server_url(args)}/models", timeout=_timeout(args))
         if mr.ok:
             kv_tok = {name: (info.get("kv_bytes_per_token") or {})
                       for name, info in (mr.json().get("available") or {}).items()}
@@ -337,7 +383,7 @@ def cmd_estimate(args):
     params = {}
     if args.model:
         params["model"] = args.model
-    r = requests.get(f"{_server_url(args)}/estimate", params=params, timeout=args.timeout)
+    r = requests.get(f"{_server_url(args)}/estimate", params=params, timeout=_timeout(args))
     if r.status_code != 200:
         try:
             detail = r.json().get("detail", r.text[:500])
@@ -477,7 +523,7 @@ def cmd_chat(args):
         "temperature": args.temperature,
     }
     print(f"POST {url}  model={model}")
-    r = requests.post(url, json=payload, headers=headers, timeout=args.timeout)
+    r = requests.post(url, json=payload, headers=headers, timeout=_timeout(args))
     if r.status_code != 200:
         print(f"HTTP {r.status_code}: {r.text[:1000]}")
         sys.exit(1)
@@ -520,7 +566,8 @@ def main():
   python model_server_cli.py stop --model ornith
 
   # Point at a different server
-  python model_server_cli.py status --server http://10.8.1.4:8050
+  python model_server_cli.py status --server http://<server-host>:8181
+  # …or set MODEL_SERVER_URL in .env (see .env.example) and omit --server
 """
     parser = argparse.ArgumentParser(
         description="Personal llama.cpp model manager server CLI (v1.3)",
@@ -528,8 +575,8 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--server", default=None,
-                        help=f"Model manager base URL (default {DEFAULT_SERVER})")
-    parser.add_argument("--timeout", type=int, default=120,
+                        help=f"Model manager base URL (env MODEL_SERVER_URL, else {DEFAULT_SERVER})")
+    parser.add_argument("--timeout", type=int, default=None,
                         help="HTTP timeout seconds")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -537,8 +584,8 @@ def main():
     # before OR after the subcommand name
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--server", default=None,
-                        help=f"Model manager base URL (default {DEFAULT_SERVER})")
-    common.add_argument("--timeout", type=int, default=120,
+                        help=f"Model manager base URL (env MODEL_SERVER_URL, else {DEFAULT_SERVER})")
+    common.add_argument("--timeout", type=int, default=None,
                         help="HTTP timeout seconds")
 
     # status

@@ -17,6 +17,34 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+def _load_env_file():
+    """Load KEY=VALUE lines from the first .env found ($LLAMAPORT_ENV_FILE,
+    ./.env, <script dir>/.env) into os.environ without overriding real env
+    vars. Shared with model_server_cli.py: one .env beside both scripts
+    configures the pair (MODEL_MANAGER_* here, MODEL_SERVER_* in the CLI).
+    Missing/malformed files are ignored; no dependency needed."""
+    candidates = []
+    override = os.environ.get("LLAMAPORT_ENV_FILE")
+    if override:
+        candidates.append(Path(override))
+    candidates += [Path.cwd() / ".env", Path(__file__).parent / ".env"]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip("\"'")
+            if key:
+                os.environ.setdefault(key, value)
+        return
+
+
+_load_env_file()
+
 API_HOST = os.getenv("MODEL_MANAGER_HOST", "0.0.0.0")
 # 8181 is outside the Windows Hyper-V/WinNAT excluded ranges on this machine.
 # Override with MODEL_MANAGER_PORT if that ever changes.

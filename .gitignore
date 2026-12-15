@@ -4,3 +4,4 @@ __pycache__/
 *.out.log
 *.err.log
 .model_server_state.json
+.env
