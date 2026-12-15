@@ -187,6 +187,10 @@ uvicorn main:app --host 0.0.0.0 --port 8181
 (But then `GET /` will still report the port from `API_PORT`/`MODEL_MANAGER_PORT`,
 so prefer setting `MODEL_MANAGER_PORT`.)
 
+## Docs
+
+Design decisions, known caveats, and the dev log live in [`docs/`](docs/README.md).
+
 ## Notes
 
 - Model ports are picked automatically from `8100–8900`.
