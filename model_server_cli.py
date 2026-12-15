@@ -77,6 +77,10 @@ client-only machine the ``MODEL_SERVER_*`` variables are the ones that matter.
 Set ``LLAMAPORT_ENV_FILE`` to load a specific file instead of searching
 ``./.env`` then ``<script dir>/.env``.
 
+NOTE (timeouts): ``--timeout`` > ``MODEL_SERVER_TIMEOUT`` > per-command
+default (120s generally; ``launch`` 1860s to outwait the server's own 1800s
+model-load wait, ``chat`` 1800s for long generations).
+
 NOTE (max tokens): ``chat`` replies are capped by ``--max-tokens`` (default
 256) — long answers can look "cut off" mid-sentence.  Raise it (e.g.
 ``--max-tokens 2048``) for full replies.
@@ -137,6 +141,14 @@ _load_env_file()
 
 DEFAULT_SERVER = "http://127.0.0.1:8181"
 
+# Per-command HTTP timeout defaults (seconds). Resolution: --timeout flag >
+# MODEL_SERVER_TIMEOUT env/.env > these defaults. Launch must outwait the
+# server's own 1800s health wait (main.py wait_healthy); chat generation at
+# a few tokens/s can legitimately run for many minutes.
+DEFAULT_TIMEOUT_SECONDS = 120
+LAUNCH_TIMEOUT_SECONDS = 1860
+CHAT_TIMEOUT_SECONDS = 1800
+
 # State file location — configurable via env var, defaults to next to this script.
 # Override with MODEL_SERVER_STATE_FILE=/custom/path/state.json
 STATE_FILE = Path(
@@ -150,7 +162,7 @@ def _server_url(args):
     return (args.server or os.environ.get("MODEL_SERVER_URL") or DEFAULT_SERVER).rstrip("/")
 
 
-def _timeout(args, default=120):
+def _timeout(args, default=DEFAULT_TIMEOUT_SECONDS):
     """Flag > $MODEL_SERVER_TIMEOUT (incl. .env) > per-command default."""
     if getattr(args, "timeout", None):
         return args.timeout
@@ -268,7 +280,15 @@ def cmd_launch(args):
         payload["ctk"] = args.ctk
     if args.ctv:
         payload["ctv"] = args.ctv
-    r = requests.post(f"{_server_url(args)}/launch", json=payload, timeout=_timeout(args))
+    launch_timeout = _timeout(args, LAUNCH_TIMEOUT_SECONDS)
+    try:
+        r = requests.post(f"{_server_url(args)}/launch", json=payload, timeout=launch_timeout)
+    except requests.Timeout:
+        print(f"ERROR: launch timed out after {launch_timeout}s waiting for the server. "
+              "The server may still be loading the model (it waits up to 1800s for "
+              "llama-server health) — check with `status` shortly; the secret is only "
+              "returned once loading finishes, so re-run launch to capture it.")
+        sys.exit(1)
     if r.status_code != 200:
         try:
             detail = r.json().get("detail", r.text)
@@ -523,7 +543,7 @@ def cmd_chat(args):
         "temperature": args.temperature,
     }
     print(f"POST {url}  model={model}")
-    r = requests.post(url, json=payload, headers=headers, timeout=_timeout(args))
+    r = requests.post(url, json=payload, headers=headers, timeout=_timeout(args, CHAT_TIMEOUT_SECONDS))
     if r.status_code != 200:
         print(f"HTTP {r.status_code}: {r.text[:1000]}")
         sys.exit(1)
@@ -577,7 +597,7 @@ def main():
     parser.add_argument("--server", default=None,
                         help=f"Model manager base URL (env MODEL_SERVER_URL, else {DEFAULT_SERVER})")
     parser.add_argument("--timeout", type=int, default=None,
-                        help="HTTP timeout seconds")
+                        help="HTTP timeout seconds (default: env MODEL_SERVER_TIMEOUT, else per-command)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # every subcommand also accepts --server / --timeout, so they may be placed
@@ -588,7 +608,7 @@ def main():
     common.add_argument("--server", default=argparse.SUPPRESS,
                         help=f"Model manager base URL (env MODEL_SERVER_URL, else {DEFAULT_SERVER})")
     common.add_argument("--timeout", type=int, default=argparse.SUPPRESS,
-                        help="HTTP timeout seconds")
+                        help="HTTP timeout seconds (default: env MODEL_SERVER_TIMEOUT, else per-command)")
 
     # status
     p = sub.add_parser("status",
