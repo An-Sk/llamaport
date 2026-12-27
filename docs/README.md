@@ -9,3 +9,6 @@ material that does not belong in a README:
 - `design-notes.md` — why the pair is shaped the way it is, known
   limitations (state file, compatibility fragilities), and the server-side
   portability blockers that remain.
+- `debugging_stt.md` — ordered runbook for local speech-to-text (llama.cpp +
+  Qwen3-ASR + Hermes command provider): provider wiring, model launcher,
+  ffmpeg mic self-test, browser mic check, duration limits, temp-file retention.
