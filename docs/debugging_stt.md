@@ -186,7 +186,14 @@ Measured with `-c 8192 -np 1` on Qwen3-ASR-0.6B:
 - Total input + output tokens must fit in 8,192 → hard ceiling ≈ **10 min**,
   safe practical limit **~8 min**; 3 min uses ~2,600 tokens (~32%).
   A 600 s dense clip hits the ceiling and truncates mid-sentence.
-- Hermes caps: command provider `timeout: 600`, webapp upload 25 MB,
+- **What cuts a dictation short in practice:** Hermes's UI hard cap
+  `voice.max_recording_seconds` defaults to **120 s** (2 min) — the composer
+  auto-stops and transcribes at the deadline (`use-voice-recorder.ts`). To
+  blabber longer in one press, set `voice.max_recording_seconds: 480` in
+  `config.yaml` (or **Voice settings → Max Recording Length**); `0` removes
+  the cap entirely, but then the model's 8,192-token ceiling truncates around
+  10 min instead.
+- Other Hermes caps: command provider `timeout: 600`, webapp upload 25 MB,
   default command upload `MAX_FILE_SIZE = 25 MB` (16 kHz mono WAV ≈ 1.92
   MB/min). Oversized remote inputs are split at silences.
 
@@ -209,3 +216,4 @@ Where recordings go (all verified in the installed `hermes-agent` source):
 3. ffmpeg dshow record → listen → `volumedetect` → `hermes_stt.py` → correct text.
 4. Edge/Chrome site microphone = real webcam mic, not a virtual mic.
 5. `stt-bridge.log` → `REQUEST`/`RESPONSE` for the exact failure.
+6. Recording stops after ~2 min? Raise `voice.max_recording_seconds` (default 120; 480 ≈ 8 min safe).
