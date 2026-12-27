@@ -217,3 +217,12 @@ Where recordings go (all verified in the installed `hermes-agent` source):
 4. Edge/Chrome site microphone = real webcam mic, not a virtual mic.
 5. `stt-bridge.log` → `REQUEST`/`RESPONSE` for the exact failure.
 6. Recording stops after ~2 min? Raise `voice.max_recording_seconds` (default 120; 480 ≈ 8 min safe).
+7. Mobile voice message arrives as a raw `.m4a` attachment with "could not be
+   transcribed automatically"? The mobile "send voice message" path uploads a
+   chat attachment and can bypass auto-STT entirely — check `agent.log` for
+   `Transcribing user voice:` and `stt-bridge.log` for a `REQUEST`. If neither
+   exists, `stt.provider` was never called (it is configured on the **server**,
+   not the phone); the gateway's `_classify_inbound_media` only auto-transcribes
+   `MessageType.VOICE` / `audio/*` clips, not `AUDIO`/`DOCUMENT` attachments.
+   The file still lands in `%LOCALAPPDATA%\hermes\attachments\voice-message-*.m4a`
+   and can be transcribed manually with the bridge command in step 3.4.
